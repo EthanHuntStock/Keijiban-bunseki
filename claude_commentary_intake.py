@@ -72,7 +72,10 @@ def parse_claims(text, day=None):
     """考察本文から、実測と突合できる数値の主張を取り出す(無い項目は入れない)。day=考察の日(YYYY-MM-DD)。"""
     t = "\n".join(_own_part(s) for s in re.split(r"(?<=。)|\n", str(text or "")) if not _past_narrative(s, day))
     c = {}
-    m = re.search(r"(?:本日の|当日の)?終値は\s*" + _NUM + r"\s*円", t)
+    # ★2026-12-01 追加(2件目): 『15:25の連続取引の最終値は9,460円』の『最終値は』を終値と読まない。
+    #   終値は『終値は○円』か『大引け(15:30の板寄せ)は○円』の形から取る。
+    m = (re.search(r"(?:本日の|当日の)?(?<!最)終値は\s*" + _NUM + r"\s*円", t)
+         or re.search(r"大引け[（(]15:30[^）)]*[）)]は\s*" + _NUM + r"\s*円", t))
     if not m:
         m = re.search(r"現在値(?:は)?\s*" + _NUM + r"\s*円", t)
     if m:
