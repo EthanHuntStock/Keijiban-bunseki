@@ -44,9 +44,33 @@ def _pct(s):
     return float(str(s).replace("−", "-").replace("－", "-"))
 
 
-def parse_claims(text):
-    """考察本文から、実測と突合できる数値の主張を取り出す(無い項目は入れない)。"""
-    t = str(text or "")
+# ★2026-12-01 追加(ユーザー選択『今すぐ直す（推奨）』): 12-01の3版が、日経先物の%と、11-30の寄り付きを振り返る文の前営業日終値を
+#   285Aの値と読まれて不合格になった(公開のAI考察が11-27のまま)。別の指標の部分と過去の日の振り返りの文は突合に使わない。
+_OTHER = r"日経|TOPIX|SOX|ドル円|米10年|PTS|ADR|DEX"
+
+
+def _own_part(s):
+    """1文のうち285Aの値を述べている部分。別の指標の名前から先は使わない(その後に285Aが出れば、そこから先は使う)。"""
+    m = re.search(_OTHER, s)
+    if not m:
+        return s
+    head = s[:m.start()]
+    i = s.find("285A", m.start())
+    if i < 0:
+        return head
+    tail = _own_part(s[i:])
+    return head + "\n" + tail if "285A" in head else tail
+
+
+def _past_narrative(s, day):
+    """『11-30は…』のように、考察の日と違う日付で始まる振り返りの文なら True。day が無ければ常に False。"""
+    m = re.match(r"\s*(\d{1,2})[-/月](\d{1,2})日?(?:は|の)", s)
+    return bool(day and m and "%02d-%02d" % (int(m.group(1)), int(m.group(2))) != str(day)[5:10])
+
+
+def parse_claims(text, day=None):
+    """考察本文から、実測と突合できる数値の主張を取り出す(無い項目は入れない)。day=考察の日(YYYY-MM-DD)。"""
+    t = "\n".join(_own_part(s) for s in re.split(r"(?<=。)|\n", str(text or "")) if not _past_narrative(s, day))
     c = {}
     m = re.search(r"(?:本日の|当日の)?終値は\s*" + _NUM + r"\s*円", t)
     if not m:
@@ -60,8 +84,11 @@ def parse_claims(text):
         else:
             c["close"] = _num(m.group(1))
     if "yday_close" not in c:
+        in285 = False  # ★2026-12-01: 見出し『■ 285A…』の節の中の文は、文に285Aが無くても285Aの値として読む
         for s in re.split(r"(?<=。)|\n", t):
-            if "285A" not in s or "信用" in s or "本日" in s or "当日" in s:
+            if s.lstrip().startswith("■"):
+                in285 = "285A" in s
+            if ("285A" not in s and not in285) or "信用" in s or "本日" in s or "当日" in s:
                 continue
             m2 = re.search(r"(?:昨日|前営業日)[^。]{0,40}?終値(?:は)?\s*" + _NUM + r"\s*円", s)
             if m2:
@@ -145,7 +172,7 @@ def actuals_as_of(generated_at, ticks_dir=TICKS_DIR):
 
 def validate(text, generated_at, ticks_dir=TICKS_DIR):
     """(ok, reasons, claims, actuals)。主張が1つも取れない/実測が取れない場合は ok=False(公開しない側に倒す)。"""
-    claims = parse_claims(text)
+    claims = parse_claims(text, str(generated_at)[:10])
     act = actuals_as_of(generated_at, ticks_dir)
     reasons = []
     if act is None:
